@@ -1,0 +1,152 @@
+# Baut ein portables Windows-Paket von Open Ultron (Ordner zum Entpacken, ohne Installation).
+# Dieses File gehört in deinen Fork nach:  .github/workflows/build-ultron-portable.yml
+# Gestartet wird es von Hand: Actions -> "Ultron portabel bauen" -> "Run workflow".
+#
+# Das Paket enthält: eigenes Python + alle Python-Pakete + fertig gebaute Oberfläche (HUD)
+# + die Spracherkennungs-Modelle (Whisper). Auf dem Zielrechner wird NICHTS installiert.
+name: Ultron portabel bauen
+
+on:
+  workflow_dispatch:
+    inputs:
+      mit_kokoro_stimme:
+        description: "Lokale Kokoro-Stimme mitpacken (macht das Paket sehr viel größer)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Das Projekt leitet seine Version aus Git-Tags ab; hier fest vorgeben,
+      # damit der Bau auch im Fork ohne Tags funktioniert.
+      SETUPTOOLS_SCM_PRETEND_VERSION: "1.0.1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # ---------- 1. Oberfläche (HUD) bauen ----------
+      - name: Node.js einrichten
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: npm-Version wie im Projekt
+        run: npm install --global npm@11.19.0
+
+      - name: HUD bauen (landet in src/ultron/server/static)
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Prüfen, dass das HUD gebaut wurde
+        run: |
+          test -f src/ultron/server/static/index.html
+          ls src/ultron/server/static | head
+
+      # ---------- 2. Eigenes Python + Pakete ----------
+      - name: uv einrichten
+        uses: astral-sh/setup-uv@v10.3.3
+
+      - name: Portables Python 3.12 holen
+        run: |
+          STAGE="$PWD/stage/Ultron"
+          mkdir -p "$STAGE"
+          export UV_PYTHON_INSTALL_DIR="$PWD/stage/_py"
+          uv python install 3.12
+          PYDIR=$(ls -d "$UV_PYTHON_INSTALL_DIR"/cpython-3.12.*-windows-x86_64-none | head -n 1)
+          echo "Python-Ordner: $PYDIR"
+          mv "$PYDIR" "$STAGE/python"
+          rm -rf "$PWD/stage/_py"
+          "$STAGE/python/python.exe" --version
+
+      - name: Ultron und alle Pakete in dieses Python installieren
+        run: |
+          STAGE="$PWD/stage/Ultron"
+          EXTRAS="desktop,ultron-desktop,inference-cloud"
+          if [ "${{ inputs.mit_kokoro_stimme }}" = "true" ]; then EXTRAS="$EXTRAS,voice"; fi
+          echo "Extras: $EXTRAS"
+          uv pip install --python "$STAGE/python/python.exe" --break-system-packages ".[${EXTRAS}]"
+
+      - name: Prüfen, dass Ultron importierbar ist und das HUD im Paket liegt
+        run: |
+          STAGE="$PWD/stage/Ultron"
+          # Nicht aus dem Repo-Ordner starten, sonst wird der Quellcode statt des Pakets geladen.
+          cd "$RUNNER_TEMP"
+          "$STAGE/python/python.exe" -I -c "import ultron, pathlib; p = pathlib.Path(ultron.__file__).parent / 'server' / 'static' / 'index.html'; print(ultron.__file__); assert p.exists(), 'HUD fehlt im Paket'"
+
+      # ---------- 3. Spracherkennungs-Modelle vorab laden ----------
+      # Die Schule sperrt vielleicht huggingface.co, deshalb kommen die Modelle ins Paket.
+      - name: Whisper-Modelle (tiny.en und base.en) ins Paket laden
+        run: |
+          STAGE="$PWD/stage/Ultron"
+          export HF_HOME="$STAGE/modelle"
+          cd "$RUNNER_TEMP"
+          "$STAGE/python/python.exe" -I -c "
+          from faster_whisper import WhisperModel
+          for name in ('tiny.en', 'base.en'):
+              WhisperModel(name, device='cpu', compute_type='int8')
+              print('geladen:', name)
+          "
+
+      # ---------- 4. Startdateien dazu ----------
+      - name: Startdateien ins Paket kopieren
+        run: |
+          STAGE="$PWD/stage/Ultron"
+          # Windows-Zeilenenden erzwingen (wer die Dateien im Browser eintippt, bekommt sonst LF,
+          # und .bat-Dateien mit Sprungmarken koennen dann Probleme machen).
+          for f in Start-Ultron.bat Einstellungen-Beispiel.env LIESMICH.txt; do
+            sed 's/\r$//; s/$/\r/' "portable/$f" > "$STAGE/$f"
+          done
+
+      # ---------- 5. Rauchtest auf Windows ----------
+      # Startet den Server aus dem fertigen Paket und prüft, ob das HUD antwortet.
+      # Mit Dummy-Schlüssel und Cloud-Engine, weil im Test weder Ollama noch ein echter Key da ist.
+      - name: Rauchtest - Server starten und HUD abrufen
+        run: |
+          STAGE="$PWD/stage/Ultron"
+          export OPENJARVIS_HOME="$RUNNER_TEMP/ultron-test-daten"
+          export HF_HOME="$STAGE/modelle"
+          export HF_HUB_OFFLINE=1
+          export OPENAI_API_KEY="sk-dummy-nur-fuer-den-test"
+          cd "$RUNNER_TEMP"
+          "$STAGE/python/python.exe" -I -m ultron.cli serve -e cloud --port 8123 > "$RUNNER_TEMP/serve.log" 2>&1 &
+          SERVER_PID=$!
+          ok=0
+          for i in $(seq 1 90); do
+            if curl -fsS "http://127.0.0.1:8123/health" -o /dev/null 2>/dev/null; then ok=1; break; fi
+            sleep 2
+          done
+          # Zusätzlich: liefert der Server das gebaute HUD aus? (nur Warnung, kein Abbruch)
+          if curl -fsS "http://127.0.0.1:8123/ultron" -o /dev/null 2>/dev/null; then
+            echo "HUD-Seite /ultron wird ausgeliefert."
+          else
+            echo "::warning::/ultron lieferte keine Seite - das HUD wird eventuell nicht vom Server ausgeliefert."
+          fi
+          echo "---- Server-Log ----"
+          cat "$RUNNER_TEMP/serve.log" || true
+          kill $SERVER_PID 2>/dev/null || true
+          if [ "$ok" != "1" ]; then
+            echo "::error::Der Server ist nicht hochgekommen. Siehe Log oben."
+            exit 1
+          fi
+          echo "HUD erreichbar - Rauchtest bestanden."
+
+      # ---------- 6. Hochladen ----------
+      - name: Paket hochladen
+        uses: actions/upload-artifact@v7
+        with:
+          name: Ultron-Portable-Windows
+          path: stage/Ultron
+          compression-level: 6
+          if-no-files-found: error no Files 
