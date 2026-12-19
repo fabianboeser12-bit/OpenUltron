@@ -106,7 +106,7 @@ jobs:
           # Windows-Zeilenenden erzwingen (wer die Dateien im Browser eintippt, bekommt sonst LF,
           # und .bat-Dateien mit Sprungmarken koennen dann Probleme machen).
           for f in Start-Ultron.bat Einstellungen-Beispiel.env LIESMICH.txt; do
-            sed 's/\r$//; s/$/\r/' "portable/$f" > "$STAGE/$f"
+            sed 's/\r$//; s/$/\r/' "$f" > "$STAGE/$f"
           done
 
       # ---------- 5. Rauchtest auf Windows ----------
