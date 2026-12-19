@@ -1,0 +1,36 @@
+ULTRON PORTABEL
+===============
+
+Starten
+-------
+1. Den ganzen Ordner irgendwohin entpacken, wo du schreiben darfst
+   (Desktop, Dokumente oder ein USB-Stick).
+2. Doppelklick auf Start-Ultron.bat
+3. Beim ersten Start oeffnet sich der Editor: NVIDIA_API_KEY= ausfuellen, speichern, schliessen.
+4. Der Browser oeffnet Ultron unter http://127.0.0.1:8000/ultron
+5. Im Browser das Mikrofon erlauben und auf den Kern klicken.
+
+Beenden
+-------
+Das schwarze Fenster "Ultron-Server" schliessen.
+
+Was in diesem Paket anders ist als im Original
+----------------------------------------------
+- Kein schwebender Orb und kein Tray-Symbol: Ultron laeuft im Browser-Fenster.
+- Kein Wake-Word im Hintergrund: Du klickst im HUD auf den Kern.
+- Keine PC-Steuerung (Apps oeffnen, Lautstaerke usw.).
+- Kein Ollama: Antworten kommen aus der Cloud (NVIDIA oder ein anderer Anbieter aus
+  Einstellungen-Beispiel.env). Dafuer geht deine Frage als Text ins Internet.
+- Die Spracherkennung (Whisper) laeuft offline und ist im Ordner "modelle" enthalten.
+
+Datenschutz-Hinweis
+-------------------
+Nicht im Unterricht mit Schuelerstimmen oder Schuelerdaten benutzen. Alles, was du
+dem Assistenten sagst, geht als Text an den Cloud-Anbieter.
+
+Wenn etwas nicht klappt
+-----------------------
+- Fehlermeldung aus dem Fenster "Ultron-Server" kopieren.
+- Logs liegen in: daten\
+- Wenn die Antworten fehlen: Ist der Schluessel in daten\cloud-keys.env eingetragen?
+  Datei mit dem Editor oeffnen und pruefen.
